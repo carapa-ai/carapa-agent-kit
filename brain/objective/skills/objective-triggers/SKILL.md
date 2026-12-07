@@ -75,13 +75,18 @@ running. Explicit user “run now” actions remain manual overrides.
 
 | Type | When it fires | Key fields |
 |------|---------------|------------|
-| `cron` | On a UTC schedule | `expression` (5-field cron) |
+| `cron` | On a schedule, UTC unless `timezone` is set | `expression` (5-field cron), optional `timezone`, `catch_up`, `max_lateness_minutes` |
 | `task_event` | When a board event matches | `event` + optional `filter` |
 | `objective_event` | When another objective emits a named event | `source_objective_id` + `event` |
 | `manual` | Never; runs started from Board or chat need no trigger. A lone `manual` entry only marks an objective that runs on request | — |
 
 All trigger types support `context`, plus optional `agent_cmd`, `agent_model`,
 `skip_eval`, and `disabled`.
+
+Cron-only fields:
+- `timezone`: IANA zone (e.g. `Europe/Bucharest`). The expression is evaluated in that zone, so `5 7 * * *` stays 07:05 local across daylight-saving changes. Use it for anything tied to a person's local time (morning briefs, quiet hours). An unknown zone rejects the entry; it never falls back to UTC.
+- `catch_up` (default `true`): after brain downtime the latest missed occurrence fires once, if it is still within the lateness window. Set `false` for runs that are useless when late.
+- `max_lateness_minutes`: catch-up window; default min(6 h, half the interval).
 
 Use `agent_model` to route cheap runs (e.g. verify-and-log on `task_completed`)
 to a smaller model and analysis runs to a stronger one. Model IDs are

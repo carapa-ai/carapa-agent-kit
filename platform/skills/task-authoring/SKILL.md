@@ -24,7 +24,10 @@ record before mutating the board; a plausible description is not evidence.
    unreachable, or unlimited inputs implicit acceptance requirements.
 4. Map the outcome to production boundaries and verification surfaces. Keep
    atomic contracts together; identify capabilities that can be implemented and
-   validated independently.
+   validated independently. For a fix to a check or invariant, search for every
+   path that writes the same state (other controllers, jobs, imports, CLI and
+   MCP tools) and list each one in the card as in scope or as an accepted
+   limit; a fix limited to the reported call site comes back with the next one.
 5. For every "all", "every", "complete" or "must still be found" guarantee
    whose data passes a bounded sink or scan (logger string/array/record caps,
    column or message size, list limits, scan budgets, timeouts), quote the
@@ -32,6 +35,16 @@ record before mutating the board; a plausible description is not evidence.
    accepted limits what happens to all other inputs (counted omission, fail
    closed, fail open). Otherwise a reviewer can build a new near-limit input
    every round.
+6. Before carding a fix that rebuilds state by parsing display or message
+   text, check whether the structured data is stored, or can be stored next to
+   the text, and card that instead. When a parser or a reset across several
+   stores is unavoidable, write no "each", "never" or "no regression for any
+   input" guarantee. Give a closed, numbered list of cases as the complete
+   contract plus accepted limits (crash windows, concurrent writers, ambiguous
+   inputs), state that other combinations are notes, not failures (security
+   findings still block), and put the same list in the Testing and Review
+   persistent notes when you create the card: agents cannot edit the
+   description once the card is in Testing.
 
 Resolve contradictions from repository evidence and the user's stated outcome.
 Ask only when different resolutions would materially change product behavior or
@@ -79,23 +92,21 @@ in the card's scope.
 ## Choose one task or a dependency chain
 
 Use one card when the change has one coherent behavioral contract, even if its
-API and UI representations must move together, and it passes the size check
-below.
+API and UI representations must move together.
 
 Create an ordered dependency chain when the request contains independent
 architectural foundations, migrations, concurrency/recovery protocols, or
 follow-on behavior with separate acceptance evidence. Do this autonomously;
 decomposition is implementation planning, not a user decision.
 
-Size is a required split check. When a card may exceed 200 changed lines,
-write `Expected size: ~N changed lines` (excluding lockfiles, generated files
-and fixtures). If N is over 300, split the work into an ordered chain of at
-most 4 cards, each expected at 300 or less, foundations first, linked with
-`depends_on_ids`, even when it is one behavioral contract. Keep one card only
-for a migration that must land whole or a security fix, and write
-`Atomic: <reason>`. If 4 cards are not enough, deliver a smaller outcome first.
-The size is the author's estimate, not a limit: coders and reviewers must not
-reject or revert finished work for exceeding it.
+Line count is rarely a reason to split. Review outcomes depend far more on the
+reviewer model than on card size, and every extra card in a chain adds a
+coding, Testing and review run. Split along the boundaries above. The one
+exception: when a card will likely exceed about 800 changed lines (excluding
+lockfiles, generated files and fixtures), split it at its natural seams into a
+chain, foundations first, because strict reviewers reject cards that large
+several times. Do not write size estimates into smaller cards, and coders and
+reviewers must not reject, split or revert work because of its size.
 
 For a chain:
 
@@ -165,6 +176,7 @@ dependencies, and descriptions. Correct malformed handoffs immediately.
 - Script every workflow bullet that Testing must exercise (browser, chat/MCP, live-data run): numbered steps, the fixture or seed it needs, and the expected persisted result, with each failure, disabled or rejected path as its own step. A card whose acceptance depends on a long-running job or live fetch is split into a code card and a run/report card, or states that Testing verifies a finished artifact and never waits on a running job.
 - An acceptance check that must change state outside the card's worktree (shared module or library repos, the main checkout's refs or branches, a shared database) is refused by read-only Testing, and the card lands in Question. Either have the coder run it and save the log at a named path that Testing reads, or authorize it in Verify and in a persistent Testing note: the disposable probe, the refs or databases it may create, the before/after snapshot that must match, and its cleanup. Testing then blocks only on a real command error.
 - Check the gate that will judge the card before writing it. Read the target project's worker/testing prompt (`get_project_setup`) and carry its constraints into the acceptance bullets (e.g. a prompt that forbids tests passing on the base commit cannot sit next to "behaviour unchanged" bullets that need exactly such tests). When the card embeds content for a validated write path (proposal files, config, schema), read the validator first and include what it requires (frontmatter, entry file). A bullet the gate rejects returns the card as a Question or rejection.
+- Check every Verify step's precondition in Testing's environment before writing it, and quote the result in the card: a test suite you expect to pass is green on the base commit there, or its current failures are listed by test name as accepted; a browser step's route or module is mounted in the task preview; a fixture the step needs exists or an earlier scripted step creates it; every tool the step calls (validator, runtime) is installed. If you can't check one from here, make "run it on the base and record the result at <log path>" the coder's first step. An unmet precondition blocks Testing and costs a coordinator round.
 - Destructive maintenance cards (deletes, sweeps, migrations) must fail closed on a query error or an empty result and cap how much one pass may change.
 - An audit finding becomes a card only with an incident, or a deterministic reproduction plus a reachable live caller; otherwise record it as backlog or accepted risk.
 - If the target repository keeps a story backlog (e.g. `.agent/stories/{role}/{slug}.md`, see the `stories` skill if installed), put the repo-relative story path at the top of the description, e.g. `Story: .agent/stories/patient/booking.md`. If no story exists for the work, say so in the card.

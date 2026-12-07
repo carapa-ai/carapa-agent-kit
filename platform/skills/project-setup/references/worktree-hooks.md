@@ -1,6 +1,7 @@
-# Worktree Setup and Teardown Contract
+# Worktree Setup, Teardown and After-Merge Contract
 
-Read this before creating, changing, or manually validating worktree hooks.
+Read this before creating, changing, or manually validating worktree hooks or
+the after-merge hook.
 This reference supplies the CarapaBox contract even when the project sandbox
 cannot access the CarapaBox repository. Do not ask the user for runner source
 merely because it is absent from the project checkout.
@@ -15,6 +16,9 @@ sh .agent/worktree-setup.sh
 # or
 sh .agent/worktree-teardown.sh
 ```
+
+`.agent/after-merge.sh` runs in the default checkout instead; its differences
+are listed under [After-merge hook](#after-merge-hook).
 
 - No positional arguments are passed: `$#` is zero. Do not expect `$1` to be
   a path, branch, action, or main checkout.
@@ -32,10 +36,10 @@ sh .agent/worktree-teardown.sh
 
 | Variable | Contract |
 | --- | --- |
-| `WT_PATH` | Absolute worktree path **inside the sandbox**, also the hook CWD. |
+| `WT_PATH` | Absolute worktree path **inside the sandbox**, also the hook CWD. Not set for the after-merge hook. |
 | `WT_BRANCH` | Branch supplied to the lifecycle operation. |
 | `WT_SLUG` | Branch lowercased, runs outside `[a-z0-9_]` replaced by `_`, leading/trailing underscores removed, then truncated to 40 characters. This is not a collision-free ID. |
-| `WT_ACTION` | Setup: `add`, `reuse`, or `reset`. Teardown: `remove`, `reset`, or the branch cleanup action such as `merge`, `archive`, or `cleanup`. |
+| `WT_ACTION` | Setup: `add`, `reuse`, or `reset`. Teardown: `remove`, `reset`, or the branch cleanup action such as `merge`, `archive`, or `cleanup`. After-merge: `after_merge`. |
 | `PROVISION_*` | Optional operator-provided provisioning variables, forwarded through environment rather than positional arguments. Their names and requirements are project-specific. |
 
 Branch operations additionally supply `WT_BASE_BRANCH` and `WT_COMMIT_MESSAGE`;
@@ -58,6 +62,7 @@ agent-shell execution does not automatically receive this provisioning overlay.
 | Reuse of an existing tracked worktree | Re-provision configured symlinks → setup with `WT_ACTION=reuse` → refresh optional preview. |
 | Reset of an existing worktree | Teardown with `WT_ACTION=reset` → reset/clean checkout → re-provision symlinks → setup with `WT_ACTION=reset` → refresh optional preview. If reset creates a missing worktree, there is no prior teardown. |
 | Removal or branch cleanup | Teardown while worktree files and CWD still exist → remove the worktree. Strict teardown failure blocks removal. |
+| Task branch merge | Linked-repository pre-merge and merge hooks → merge into the default checkout → `.agent/after-merge.sh` in the default checkout (see [After-merge hook](#after-merge-hook)) → teardown with `WT_ACTION=merge` → remove the worktree → optional push. |
 
 These are worktree lifecycle hooks, not per-stage entry/exit hooks or stack
 `before-start.sh`/`after-stop.sh` hooks. Do not assume teardown runs after every
@@ -67,6 +72,54 @@ already-absent resources and affect only resources owned by this worktree.
 Configured shared files may be symlinks: inspect before writing so provisioning
 does not accidentally change the main checkout's `.env` or another shared file.
 Do not require a newly generated `.preview-url` during setup; it is written later.
+
+## After-merge hook
+
+`.agent/after-merge.sh` is optional and is the only one of these hooks that
+runs in the default checkout. Use it for steps that merged changes need there,
+such as migrating the development database or building ignored assets. It
+differs from setup and teardown:
+
+- CarapaBox runs `sh .agent/after-merge.sh` once per task merge, after the
+  branch landed on the base branch (also when an existing branch had nothing
+  left to merge) and before worktree teardown, in worktree and branch checkout
+  mode. It does not run when the merge is refused or fails, or when a task is
+  archived or discarded.
+- CWD is the repository root of the default checkout, and the default
+  checkout's copy of the script runs: the merged version, also for task
+  worktrees created before the hook existed.
+- Environment: `WT_ACTION=after_merge`, `WT_BRANCH`, `WT_SLUG`,
+  `WT_BASE_BRANCH` and `PROVISION_*`. `WT_PATH` is not set. No positional
+  arguments.
+- It is always best-effort: a failure never undoes the merge and never blocks
+  cleanup or the push, and `WORKTREE_HOOKS_STRICT` does not apply.
+- The run is stopped after 300 seconds. The operator can change that with
+  `AFTER_MERGE_HOOK_TIMEOUT_SECONDS` in the stack `.env`.
+- The result is returned to the caller as `afterMerge` (`present`, `ok` and the
+  last 2000 characters of output). Do not rely on anyone seeing it: write a
+  timestamped log to an ignored path, print the failing step and exit nonzero.
+
+Write the script so that it:
+
+- refuses to run unless CWD is the default checkout (the first entry of
+  `git worktree list --porcelain`), so a run from a task worktree cannot touch
+  shared data by mistake;
+- can run twice in a row without harm and tolerates having nothing to do;
+- clears inherited overrides that could redirect it to a test or worktree
+  resource, for example an `APP_ENV` or test-database variable;
+- leaves no untracked or modified tracked file in the default checkout: that
+  blocks every later merge;
+- stays well inside the time limit.
+
+Do not put post-merge steps into `worktree-teardown.sh`. Teardown runs the task
+worktree's copy of the script, also runs when a task is archived or reset, and
+can be made strict by the operator.
+
+Validate with `sh -n`, a run from a task worktree (it must refuse) and, when
+authorized, a run of the worktree's copy with the default checkout as CWD. The
+script is not in the default checkout before its own merge, so the first real
+evidence is its log entry after that merge. An older CarapaBox skips the file
+silently: no log entry after a merge means the controller needs an upgrade.
 
 ## Per-worktree nginx preview (nginx-sidecar stacks only)
 
@@ -107,8 +160,9 @@ setup/teardown need no special stdout or JSON format. Failures are best-effort
 by default, so a successful lifecycle tool response alone does not prove setup
 succeeded. Operator stack setting `WORKTREE_HOOKS_STRICT=1` (also `true`, `yes`,
 or `on`, case-insensitive) makes failures fatal. Do not silently change that
-setting. The hook runner itself defines no hook-specific timeout; bound network
-operations and readiness waits in project helpers.
+setting. The hook runner defines no timeout for setup and teardown (the
+after-merge hook has one, see above); bound network operations and readiness
+waits in project helpers.
 
 Validate shell syntax with `sh -n`. In an authorized disposable checkout, use
 the actual lifecycle tool when available. Otherwise emulate the invocation from
@@ -132,11 +186,13 @@ Do not run destructive worktree reset/removal merely to test documentation.
 
 ## Maintainer source pointers
 
-Contract checked against CarapaBox source on 2026-09-07:
+Contract checked against CarapaBox source on 2026-09-07; the after-merge hook
+on 2026-12-03 (commit 14b0087):
 
 - `src/tools/register.ts`: `runWorktreeHook`, `runWorktreeSetup`,
-  `runWorktreeTeardown`, `buildProvisionEnv`, `worktreeSlug`,
-  `strictWorktreeHooksEnabled`, and `sandbox_worktree` / `sandbox_branch` callers.
+  `runWorktreeTeardown`, `runAfterMergeHook`, `afterMergeHookTimeoutSeconds`,
+  `buildProvisionEnv`, `worktreeSlug`, `strictWorktreeHooksEnabled`, and
+  `sandbox_worktree` / `sandbox_branch` callers.
 - `src/compose/client.ts`: `execInService` (container shell/environment transport).
 - `docs/git-worktrees.md`: Worktree Hooks and Provisioning environment.
 

@@ -118,6 +118,16 @@ Keep on-demand `.agent/start-browser.sh` previews separate, and do not publish
 external access unless requested. Report an older controller as needing an
 upgrade rather than requesting a custom stack hook.
 
+### Steps that must follow a task merge
+
+When merged changes need a step in the default checkout before they work there,
+such as migrating the development database or building ignored assets, create
+or update `.agent/after-merge.sh`. CarapaBox runs it in the default checkout
+after every task merge. Read the
+[after-merge contract](references/worktree-hooks.md#after-merge-hook) before
+writing it. Do not put such steps into worktree teardown: teardown runs the
+task worktree's copy of the script and also runs when a task is discarded.
+
 ## Phase 3: Offer browser-testing setup
 
 Read [references/ui-testing.md](references/ui-testing.md). When the repository
@@ -180,6 +190,8 @@ At minimum ensure there is discoverable guidance for:
   verification boundary when browser testing was configured;
 - the project's `.agent/after-start.sh`, app startup/readiness and stop commands,
   logs, and verified restart scope when persistent app startup was configured.
+- the project's `.agent/after-merge.sh`, what it runs in the default checkout
+  after a task merge, and its log, when one was configured;
 - what task worktrees share with the main checkout and each other (database,
   externally linked packages, linked uploads), following
   [references/worktree-hooks.md](references/worktree-hooks.md#shared-resources);

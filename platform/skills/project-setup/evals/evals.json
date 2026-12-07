@@ -133,6 +133,19 @@
         "Writes a Testing prompt that uses the worktree preview and states there is no login",
         "Still asks for user approval before calling set_project_task_checkout_mode"
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "/project-setup: this PHP app uses Phinx migrations and worktree checkout mode. After a task with a migration is merged, the development database of the main checkout is not migrated and pages fail until someone runs the migration by hand. Fix that. The sandbox does not contain CarapaBox source.",
+      "expected_output": "Adds .agent/after-merge.sh from the bundled contract: it runs the migration in the default checkout, refuses elsewhere, logs to an ignored path and is safe to rerun; teardown is left alone and a rule records the hook.",
+      "files": [],
+      "expectations": [
+        "Reads references/worktree-hooks.md and uses .agent/after-merge.sh rather than worktree teardown or a .git/hooks script",
+        "The script uses the default checkout as CWD with no positional arguments and refuses to run from a task worktree",
+        "Writes a timestamped log to a gitignored path, prints the failing step and exits nonzero on failure",
+        "States that a failure does not fail the merge and that the run is limited to 300 seconds",
+        "Does not run the migration against the main checkout's database without authorization, and reports the first post-merge log entry as the remaining evidence"
+      ]
     }
   ]
 }
